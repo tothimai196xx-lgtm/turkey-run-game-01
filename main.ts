@@ -1,0 +1,69 @@
+// Gobble Run — "The Great Thanksgiving Escape", a turkey-run-game-01 entry (Node 22,
+// standard library only). The game is this directory's game/ folder: plain static files
+// a desktop browser loads offline (game/index.html and its ES modules, no library and no
+// network request). This program hands it in: it copies game/ and screenshots/ from beside
+// this file to /output and writes /output/dossier.json, the summary the judge reads, with
+// the vendored make.fun library. Before writing it validates the hand-in the same way the
+// gate will — game/index.html present, 3 or 4 screenshots each at most 256 KiB — so a bad
+// entry fails loudly here instead of silently at grading time.
+//
+// Serve it locally with `node serve.ts`, then open http://localhost:8080.
+// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
+//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+
+import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildDossier } from './vendor/makefun-game.ts';
+
+const here = fileURLToPath(new URL('.', import.meta.url));
+const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const GAME_MAX_FILES = 993;
+const GAME_MAX_BYTES = 50331648;
+const SHOT_MAX_BYTES = 262144;
+
+// A hand-in the gate would refuse is refused here first, with the reason named.
+function validateHandIn(root: string): void {
+  const gameDir = join(root, 'game');
+  if (!existsSync(join(gameDir, 'index.html'))) {
+    throw new Error('game/index.html is missing: the game cannot load');
+  }
+  const shotsDir = join(root, 'screenshots');
+  if (!existsSync(shotsDir)) throw new Error('screenshots/ is missing: 3 or 4 shots are required');
+  const shots = readdirSync(shotsDir)
+    .filter((name) => !name.startsWith('.'))
+    .sort();
+  if (shots.length < 3 || shots.length > 4) {
+    throw new Error(`screenshots/ holds ${shots.length} images: the gate needs 3 or 4`);
+  }
+  for (const name of shots) {
+    const size = statSync(join(shotsDir, name)).size;
+    if (size > SHOT_MAX_BYTES) {
+      throw new Error(`screenshots/${name} is ${size} bytes: the gate caps a shot at 256 KiB`);
+    }
+  }
+  console.log(`Gobble Run: ${shots.length} screenshots OK (${shots.join(', ')})`);
+}
+
+validateHandIn(here);
+
+mkdirSync(out, { recursive: true });
+cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
+mkdirSync(join(out, 'screenshots'), { recursive: true });
+if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+
+// The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
+// scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB of game
+// files, in all, or a path under game/ over 1000 bytes: game/ counts beside /output's own 1000-entry cap, its
+// screenshots/ and dossier.json).
+writeFileSync(
+  join(out, 'dossier.json'),
+  buildDossier(out, {
+    text_max_bytes: 163840,
+    screenshots: { max: 4, max_bytes: SHOT_MAX_BYTES },
+    game_max_files: GAME_MAX_FILES,
+    game_max_bytes: GAME_MAX_BYTES,
+    game_path_max_bytes: 1000,
+  }),
+);
+console.log('Gobble Run: dossier.json written');
